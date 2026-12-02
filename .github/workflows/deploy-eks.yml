@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -14,22 +13,18 @@ permissions:
 
 env:
   AWS_REGION: ap-south-1
-  AWS_ACCOUNT_ID: "466401735110"
   EKS_CLUSTER_NAME: EKS_CLUSTER
   ECR_REPOSITORY: eks-github-actions-demo
 
 jobs:
   deploy:
-    name: Build and Deploy to EKS
+    name: Build and Deploy
     runs-on: ubuntu-latest
 
     steps:
-
-      # STEP 1: Checkout GitHub Repository
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # STEP 2: Debug GitHub OIDC Claims
       - name: Debug GitHub OIDC Claims
         run: |
           TOKEN=$(curl -sS \
@@ -38,45 +33,30 @@ jobs:
             | jq -r '.value')
 
           echo "$TOKEN" | cut -d '.' -f2 | tr '_-' '/+' | base64 -d 2>/dev/null \
-            | jq '{iss, aud, sub}'
+            | jq '{iss, aud, sub, repository_id, repository_owner_id}'
 
-      # STEP 3: Configure AWS Credentials using OIDC
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # STEP 4: Verify AWS Identity
-      - name: Verify AWS Identity
-        run: |
-          aws sts get-caller-identity
-
-      # STEP 5: Login to Amazon ECR
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      # STEP 6: Build and Push Docker Image
       - name: Build and Push Docker Image
         run: |
           IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${ECR_REPOSITORY}:${GITHUB_SHA}"
-
           docker build -t "$IMAGE_URI" .
-
           docker push "$IMAGE_URI"
-
           echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_ENV
 
-          echo "Docker image pushed successfully"
-
-      # STEP 7: Install kubectl
       - name: Install kubectl
         uses: azure/setup-kubectl@v4
         with:
           version: v1.34.0
 
-      # STEP 8: Connect to Amazon EKS
       - name: Connect to EKS
         run: |
           aws eks update-kubeconfig \
@@ -85,28 +65,18 @@ jobs:
 
           kubectl get nodes
 
-      # STEP 9: Deploy Kubernetes Resources
       - name: Deploy Application
         run: |
           kubectl apply -f k8s/deployment.yaml
-
           kubectl apply -f k8s/service.yaml
 
-      # STEP 10: Update Deployment with ECR Image
       - name: Update Application Image
         run: |
           kubectl set image deployment/webapp \
             webapp="$IMAGE_URI"
 
-      # STEP 11: Verify Deployment
       - name: Verify Deployment
         run: |
           kubectl rollout status deployment/webapp --timeout=300s
-
-          echo "Checking Pods"
-          kubectl get pods -o wide
-
-          echo "Checking Services"
+          kubectl get pods
           kubectl get services
-
-          echo "Deployment completed successfully"
