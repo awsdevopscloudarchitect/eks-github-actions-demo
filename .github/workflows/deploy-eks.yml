@@ -26,6 +26,16 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Debug GitHub OIDC Claims
+        run: |
+          TOKEN=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
+            | jq -r '.value')
+
+          echo "$TOKEN" | cut -d '.' -f2 | tr '_-' '/+' | base64 -d 2>/dev/null \
+            | jq '{iss, aud, sub}'
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -39,11 +49,8 @@ jobs:
       - name: Build and Push Docker Image
         run: |
           IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${ECR_REPOSITORY}:${GITHUB_SHA}"
-
           docker build -t "$IMAGE_URI" .
-
           docker push "$IMAGE_URI"
-
           echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_ENV
 
       - name: Install kubectl
@@ -60,14 +67,11 @@ jobs:
       - name: Deploy Application
         run: |
           kubectl apply -f k8s/
-
           kubectl set image deployment/webapp \
             webapp="$IMAGE_URI"
 
       - name: Verify Deployment
         run: |
           kubectl rollout status deployment/webapp --timeout=300s
-
           kubectl get pods
-
           kubectl get services
